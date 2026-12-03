@@ -28,9 +28,14 @@ body[data-mode=GOM]{--back:#f9f6f1;--picture:url(assets/gom.jpg), linear-gradien
 body[data-mode=FINIS]{--back:#8c110f;--picture:url(assets/finis.jpg), linear-gradient(160deg,#b72e27,#710a08);--accent:#a01818}
 body[data-mode=TROL]{--back:#16456d;--picture:url(assets/trol.jpg), linear-gradient(160deg,#3979ad,#12395c);--accent:#165e9e}
 #workspace{margin-top:0;padding-top:1rem}
-.modes{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.5rem;padding:.45rem;background:#fff;border-radius:.9rem;margin-bottom:.75rem}
-.modes button{padding:.5rem .15rem;border:1px solid #6d787c}
-.modes button[aria-pressed=true]{outline:2px solid #172e38;outline-offset:2px}
+.modes{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.25rem;padding:0 .25rem}
+.modes button{min-width:0;padding:.4rem .1rem .5rem;border:1px solid #6d787c;border-radius:.65rem .65rem 0 0;font-size:clamp(.65rem,3vw,.95rem);line-height:1.15;opacity:.8}
+.modes button span{display:block;font-size:.8rem;margin-bottom:.2rem}
+.modes button[aria-selected=true]{opacity:1;border-bottom:3px solid #172e38;box-shadow:inset 0 0 0 2px #172e38}
+.modes button:focus-visible{outline:2px solid #172e38;outline-offset:1px;z-index:1}
+#scan-panel{border-radius:0 0 1rem 1rem}
+#components{display:flex;flex-wrap:wrap;gap:.35rem;list-style:none;padding:0;margin:0 0 1rem}
+#components li{padding:.3rem .55rem;border-radius:.4rem;background:#edf2f4;font-size:.875rem}
 .modes [data-mode=HUB]{background:#227344}.modes [data-mode=GOM]{background:#fff;color:#172e38}
 .modes [data-mode=FINIS]{background:#a01818}.modes [data-mode=TROL]{background:#165e9e}
 section + section{margin-top:.75rem}#scan,.entry-button{background:var(--accent,#00665f)}
@@ -59,14 +64,15 @@ section + section{margin-top:.75rem}#scan,.entry-button{background:var(--accent,
 </section>
 </main>
 <main id="workspace" hidden>
-<nav class="modes" aria-label="Modalità di scansione">
-<button type="button" data-mode="HUB" aria-pressed="true">HUB</button>
-<button type="button" data-mode="GOM" aria-pressed="false">GOM</button>
-<button type="button" data-mode="FINIS" aria-pressed="false">FINIS</button>
-<button type="button" data-mode="TROL" aria-pressed="false">TROL</button>
-</nav>
-<section aria-label="Lettura dei codici a barre">
-<p id="status" role="status">Scansiona il codice LOTO.</p>
+<div class="modes" role="tablist" aria-label="Fasi di lavorazione">
+<button id="tab-HUB" type="button" role="tab" data-mode="HUB" aria-selected="true" aria-controls="scan-panel" tabindex="0"><span>1.</span>Hub</button>
+<button id="tab-GOM" type="button" role="tab" data-mode="GOM" aria-selected="false" aria-controls="scan-panel" tabindex="-1"><span>2.</span>Gommatura</button>
+<button id="tab-FINIS" type="button" role="tab" data-mode="FINIS" aria-selected="false" aria-controls="scan-panel" tabindex="-1"><span>3.</span>Finish</button>
+<button id="tab-TROL" type="button" role="tab" data-mode="TROL" aria-selected="false" aria-controls="scan-panel" tabindex="-1"><span>4.</span>Troley</button>
+</div>
+<section id="scan-panel" role="tabpanel" aria-labelledby="tab-HUB">
+<p id="status" role="status">Aggiungi i componenti al lotto.</p>
+<ul id="components" aria-label="Componenti della fase"></ul>
 <dl><div><dt>LOTO</dt><dd id="loto">—</dd></div><div><dt>Batch</dt><dd id="batch">—</dd></div></dl>
 <time id="stamp" hidden></time>
 <div id="reader" hidden></div>
@@ -99,6 +105,12 @@ let Batch = null;
 let scanner;
 let busy = false;
 let mode = "HUB";
+const componentsByMode = {
+  HUB: ["Mozzo", "Raggi"],
+  GOM: ["Pneumatico", "Camera d’aria", "Nastro paranippli", "Valvola"],
+  FINIS: ["Disco", "Cassetta", "Adesivi", "Catadiottro", "Parragio"],
+  TROL: ["Magazzino"]
+};
 let currentEntry = null;
 const historyKey = "rw-tracer.history.v1";
 const sessionKey = "rw-tracer.session";
@@ -195,12 +207,33 @@ byId("logout").addEventListener("click", () => {
   showWorkspace(false);
 });
 
-for (const button of modeButtons) {
+function renderComponents() {
+  const list = byId("components");
+  list.replaceChildren();
+  for (const component of componentsByMode[mode]) {
+    const item = document.createElement("li");
+    item.textContent = component;
+    list.append(item);
+  }
+  byId("scan-panel").setAttribute("aria-labelledby", "tab-" + mode);
+}
+
+for (const [index, button] of modeButtons.entries()) {
+  button.addEventListener("keydown", event => {
+    const last = modeButtons.length - 1;
+    const target = { ArrowLeft: (index + last) % modeButtons.length,
+      ArrowRight: (index + 1) % modeButtons.length, Home: 0, End: last }[event.key];
+    if (target === undefined) return;
+    event.preventDefault();
+    modeButtons[target].click();
+    if (mode === modeButtons[target].dataset.mode) modeButtons[target].focus();
+  });
   button.addEventListener("click", () => {
     if (busy || button.dataset.mode === mode) return;
     if (LOTO !== null && Batch === null && !confirm("Cambiare modalità e annullare la scansione LOTO in corso?")) return;
     mode = button.dataset.mode;
     document.body.dataset.mode = mode;
+    renderComponents();
     clearPair();
   });
 }
@@ -214,7 +247,8 @@ function render(message) {
   const complete = Batch !== null;
   byId("loto").textContent = LOTO ?? "—";
   byId("batch").textContent = Batch ?? "—";
-  status.textContent = message ?? (complete ? "Coppia registrata." : "Scansiona il codice " + next + ".");
+  status.textContent = message ?? (complete ? "Coppia registrata." :
+    LOTO === null ? "Aggiungi i componenti al lotto." : "Scansiona il codice Batch.");
   scan.textContent = "Scansiona " + next;
   scan.hidden = manual.hidden = complete;
   scan.disabled = reset.disabled = busy;
@@ -222,7 +256,9 @@ function render(message) {
   byId("logout").disabled = busy;
   for (const button of modeButtons) {
     button.disabled = busy;
-    button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
+    const selected = button.dataset.mode === mode;
+    button.setAttribute("aria-selected", String(selected));
+    button.tabIndex = selected ? 0 : -1;
   }
   const stamp = byId("stamp");
   stamp.hidden = currentEntry === null;
@@ -294,6 +330,7 @@ reset.addEventListener("click", () => {
 const logo = byId("brand-logo");
 logo.addEventListener("load", () => { logo.hidden = false; byId("brand-name").hidden = true; });
 logo.src = "assets/logo.jpg";
+renderComponents();
 render();
 showWorkspace(sessionStorage.getItem(sessionKey) === "1");
 </script>
