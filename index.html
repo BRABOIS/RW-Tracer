@@ -57,6 +57,9 @@ section + section{margin-top:.75rem}#scan,.entry-button{background:var(--accent,
 #login-entries{list-style:none;padding:0;margin:0}
 #login-entries li{border-top:1px solid #d5e0e3;padding:.5rem 0;font-size:.875rem;overflow-wrap:anywhere}
 #login-entries time{display:block;font-weight:650}
+#pair-review{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.75rem}
+#pair-review button{flex:1}
+#correct-loto,#correct-batch{width:100%;margin-top:.45rem;background:var(--accent,#00665f);font-size:.875rem}
 </style>
 <main id="login">
 <section aria-label="Accesso">
@@ -87,7 +90,7 @@ section + section{margin-top:.75rem}#scan,.entry-button{background:var(--accent,
 <section id="scan-panel" role="tabpanel" aria-labelledby="tab-HUB">
 <p id="status" role="status">Aggiungi i componenti al lotto.</p>
 <ul id="components" aria-label="Componenti della fase"></ul>
-<dl><div><dt>LOTO</dt><dd id="loto">—</dd></div><div><dt>Batch</dt><dd id="batch">—</dd></div></dl>
+<dl><div><dt>LOTO</dt><dd id="loto">—</dd><button id="correct-loto" type="button" hidden>Riscansiona LOTO</button></div><div><dt>Batch</dt><dd id="batch">—</dd><button id="correct-batch" type="button" hidden>Riscansiona Batch</button></div></dl>
 <time id="stamp" hidden></time>
 <div id="camera-preview" hidden>
 <video id="reader" muted playsinline></video>
@@ -97,6 +100,11 @@ section + section{margin-top:.75rem}#scan,.entry-button{background:var(--accent,
 <details id="manual"><summary>Inserisci il codice o usa un lettore</summary>
 <form id="entry"><input id="code" aria-label="Valore del codice a barre" autocomplete="off" required><button class="entry-button">Conferma</button></form>
 </details>
+<div id="pair-review" hidden>
+<button id="validate-pair" type="button">Conferma</button>
+<button id="correct-pair" class="delete" type="button">Correggi</button>
+<button id="cancel-correction" class="delete" type="button" hidden>Annulla correzione</button>
+</div>
 <button id="reset" type="button" hidden>Nuova coppia</button>
 </section>
 <section id="history" aria-labelledby="history-title">
@@ -129,6 +137,8 @@ const componentsByMode = {
   TROL: ["Magazzino"]
 };
 let currentEntry = null;
+let correcting = false;
+let correctionField = null;
 const historyKey = "rw-tracer.history.v1";
 const sessionKey = "rw-tracer.session";
 const modeButtons = [...document.querySelectorAll(".modes button")];
@@ -194,6 +204,8 @@ function renderHistory() {
 
 function clearPair() {
   LOTO = Batch = currentEntry = null;
+  correcting = false;
+  correctionField = null;
   code.value = "";
   render();
 }
@@ -308,7 +320,7 @@ for (const [index, button] of modeButtons.entries()) {
   });
   button.addEventListener("click", () => {
     if (busy || button.dataset.mode === mode) return;
-    if (LOTO !== null && Batch === null && !confirm("Cambiare modalità e annullare la scansione LOTO in corso?")) return;
+    if (LOTO !== null && currentEntry === null && !confirm("Cambiare modalità e annullare la coppia in corso?")) return;
     mode = button.dataset.mode;
     document.body.dataset.mode = mode;
     renderComponents();
@@ -320,17 +332,36 @@ window.addEventListener("storage", event => {
   if (event.key === historyKey) renderHistory();
 });
 
+function nextScanField() {
+  if (correctionField) return correctionField;
+  if (LOTO === null) return "LOTO";
+  return Batch === null ? "Batch" : null;
+}
+
 function render(message) {
-  const next = LOTO === null ? "LOTO" : "Batch";
-  const complete = Batch !== null;
+  const next = nextScanField();
+  const review = Batch !== null && currentEntry === null;
   byId("loto").textContent = LOTO ?? "—";
   byId("batch").textContent = Batch ?? "—";
-  status.textContent = message ?? (complete ? "Coppia registrata." :
-    LOTO === null ? "Aggiungi i componenti al lotto." : "Scansiona il codice Batch.");
-  scan.textContent = "Scansiona " + next;
-  scan.hidden = manual.hidden = complete;
+  let prompt = "Aggiungi i componenti al lotto.";
+  if (currentEntry) prompt = "Coppia registrata.";
+  else if (correctionField) prompt = "Riscansiona il codice " + correctionField + ".";
+  else if (correcting) prompt = "Scegli quale codice correggere.";
+  else if (review) prompt = "Verifica i codici e conferma la coppia.";
+  else if (next === "Batch") prompt = "Scansiona il codice Batch.";
+  status.textContent = message ?? prompt;
+  scan.textContent = next ? "Scansiona " + next : "";
+  scan.hidden = manual.hidden = next === null;
   scan.disabled = reset.disabled = busy;
-  reset.hidden = LOTO === null;
+  reset.hidden = LOTO === null || review;
+  byId("pair-review").hidden = !review;
+  byId("validate-pair").hidden = byId("correct-pair").hidden = correcting;
+  byId("cancel-correction").hidden = !correcting;
+  for (const id of ["correct-loto", "correct-batch"]) {
+    byId(id).hidden = !correcting || correctionField !== null;
+    byId(id).disabled = busy;
+  }
+  byId("cancel-correction").disabled = busy;
   byId("logout").disabled = busy;
   for (const button of modeButtons) {
     button.disabled = busy;
@@ -345,21 +376,51 @@ function render(message) {
 }
 
 function record(value) {
-  if (!value.trim() || Batch !== null) return;
-  if (LOTO === null) LOTO = value;
-  else {
-    Batch = value;
-    currentEntry = { id: crypto.randomUUID(), mode, LOTO, Batch, at: new Date().toISOString() };
-    const saved = saveHistory([currentEntry, ...readHistory()]);
-    setHistoryStatus(saved ? "" : "Impossibile salvare la coppia nella cronologia.");
-    renderHistory();
-    code.value = "";
-    render(saved ? undefined : "Coppia letta. Salvataggio non riuscito.");
-    return;
-  }
+  const field = nextScanField();
+  if (!value.trim() || !field) return;
+  if (field === "LOTO") LOTO = value;
+  else Batch = value;
+  correcting = false;
+  correctionField = null;
   code.value = "";
   render();
 }
+
+byId("validate-pair").addEventListener("click", () => {
+  if (busy || correcting || currentEntry || LOTO === null || Batch === null) return;
+  const entry = { id: crypto.randomUUID(), mode, LOTO, Batch, at: new Date().toISOString() };
+  if (!saveHistory([entry, ...readHistory()])) {
+    render("Salvataggio non riuscito. Riprova.");
+    return;
+  }
+  currentEntry = entry;
+  setHistoryStatus();
+  renderHistory();
+  render();
+});
+
+byId("correct-pair").addEventListener("click", () => {
+  correcting = true;
+  render();
+  byId("correct-loto").focus();
+});
+
+for (const [id, field] of [["correct-loto", "LOTO"], ["correct-batch", "Batch"]]) {
+  byId(id).addEventListener("click", () => {
+    correctionField = field;
+    render();
+    scan.click();
+  });
+}
+
+byId("cancel-correction").addEventListener("click", () => {
+  if (busy) return;
+  correcting = false;
+  correctionField = null;
+  code.value = "";
+  render();
+  byId("correct-pair").focus();
+});
 
 function acceptsCode128BC(codewords) {
   let codeSet = codewords[0];
@@ -390,7 +451,7 @@ function readCode128Words(readerType, row, rawBytes) {
 }
 
 scan.addEventListener("click", async () => {
-  if (busy || Batch !== null) return;
+  if (busy || !nextScanField()) return;
   const zxing = window.ZXing;
   if (!zxing?.BrowserCodeReader || !navigator.mediaDevices?.getUserMedia) {
     render("Fotocamera non disponibile. Inserisci il codice o usa un lettore.");
@@ -437,7 +498,7 @@ scan.addEventListener("click", async () => {
     if (!active) return;
     closeCamera.disabled = false;
     closeCamera.onclick = () => finishScan();
-    const field = LOTO === null ? "LOTO" : "Batch";
+    const field = nextScanField();
     render("Inquadra un codice 128B o 128C per " + field + ".");
   } catch {
     finishScan();
