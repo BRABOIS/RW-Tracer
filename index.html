@@ -18,7 +18,7 @@ button:disabled{opacity:.55;cursor:default}
 #scan,#reset{width:100%}#reset{margin-top:.75rem;background:#e6eeef;color:#132b35}
 #camera-preview{position:relative;margin-bottom:1rem}
 #close-camera{position:absolute;top:.5rem;right:.5rem;z-index:10;min-width:48px;padding:.2rem .65rem;background:#b42325;color:#fff;font-size:1.55rem;line-height:1;border:2px solid #fff;box-shadow:0 2px 6px #0006}
-#reader{background:#142b34;border-radius:.6rem;overflow:hidden}
+#reader{display:block;width:100%;background:#142b34;border-radius:.6rem;overflow:hidden}
 details{margin-top:1rem}summary{cursor:pointer}form{display:flex;gap:.5rem;margin-top:.75rem}
 input{width:100%;min-width:0;border:1px solid #819ba2}
 
@@ -90,7 +90,7 @@ section + section{margin-top:.75rem}#scan,.entry-button{background:var(--accent,
 <dl><div><dt>LOTO</dt><dd id="loto">—</dd></div><div><dt>Batch</dt><dd id="batch">—</dd></div></dl>
 <time id="stamp" hidden></time>
 <div id="camera-preview" hidden>
-<div id="reader"></div>
+<video id="reader" muted playsinline></video>
 <button id="close-camera" type="button" aria-label="Chiudi fotocamera" title="Chiudi fotocamera" disabled>×</button>
 </div>
 <button id="scan" type="button">Scansiona LOTO</button>
@@ -107,7 +107,7 @@ section + section{margin-top:.75rem}#scan,.entry-button{background:var(--accent,
 </section>
 <button id="logout" type="button">Esci</button>
 </main>
-<script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
 <script>
 "use strict";
 const byId = id => document.getElementById(id);
@@ -120,7 +120,6 @@ const manual = byId("manual");
 const code = byId("code");
 let LOTO = null;
 let Batch = null;
-let scanner;
 let busy = false;
 let mode = "HUB";
 const componentsByMode = {
@@ -362,34 +361,62 @@ function record(value) {
   render();
 }
 
+function acceptsCode128BC(codewords) {
+  let codeSet = codewords[0];
+  if (codeSet !== 104 && codeSet !== 105) return false;
+  for (const word of codewords.slice(1, -2)) {
+    if (word === 101 || (codeSet === 104 && word === 98)) return false;
+    if (codeSet === 104 && word === 99) codeSet = 105;
+    else if (codeSet === 105 && word === 100) codeSet = 104;
+  }
+  return true;
+}
+
+function readCode128Words(readerType, row, rawBytes) {
+  const stop = rawBytes?.indexOf(106) ?? -1;
+  if (stop >= 0) return rawBytes.subarray(0, stop + 1);
+
+  // ZXing 0.21.3 keeps only the first 20 raw words. Re-read longer validated rows.
+  const [, startOffset, startWord] = readerType.findStartPattern(row);
+  const words = [startWord];
+  const counters = new Int32Array(6);
+  for (let offset = startOffset; offset < row.getSize();) {
+    const word = readerType.decodeCode(row, counters, offset);
+    words.push(word);
+    if (word === 106) return words;
+    offset += counters.reduce((total, width) => total + width, 0);
+  }
+  return [];
+}
+
 scan.addEventListener("click", async () => {
   if (busy || Batch !== null) return;
-  if (!window.Html5Qrcode || !navigator.mediaDevices?.getUserMedia) {
+  const zxing = window.ZXing;
+  if (!zxing?.BrowserCodeReader || !navigator.mediaDevices?.getUserMedia) {
     render("Fotocamera non disponibile. Inserisci il codice o usa un lettore.");
     return;
   }
+
   busy = true;
   manual.open = false;
   render("Apertura della fotocamera…");
   cameraPreview.hidden = false;
   closeCamera.disabled = true;
-  let closing = false;
-  let cameraOpen = false;
+  const reader = new zxing.Code128Reader();
+  const decodeRow = reader.decodeRow.bind(reader);
+  reader.decodeRow = (rowNumber, row, hints) => {
+    const result = decodeRow(rowNumber, row, hints);
+    const words = readCode128Words(zxing.Code128Reader, row, result.getRawBytes());
+    if (!acceptsCode128BC(words)) throw new zxing.NotFoundException();
+    return result;
+  };
+  const scanner = new zxing.BrowserCodeReader(reader, 220);
+  let active = true;
 
-  async function finishScan(value) {
-    if (closing) return;
-    closing = true;
-    closeCamera.disabled = true;
-    try {
-      await scanner.stop();
-    } catch {
-      closing = false;
-      closeCamera.disabled = false;
-      render("Impossibile chiudere la fotocamera. Riprova.");
-      return;
-    }
-
-    cameraOpen = false;
+  function finishScan(value) {
+    if (!active) return;
+    active = false;
+    scanner.reset();
     cameraPreview.hidden = true;
     closeCamera.onclick = null;
     busy = false;
@@ -401,17 +428,19 @@ scan.addEventListener("click", async () => {
   }
 
   try {
-    scanner ??= new Html5Qrcode("reader");
-    await scanner.start({ facingMode: "environment" }, { fps: 10 }, value => {
-      if (cameraOpen && value.trim()) void finishScan(value);
+    await scanner.decodeFromConstraints({
+      audio: false,
+      video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 } }
+    }, byId("reader"), result => {
+      if (result?.getText().trim()) finishScan(result.getText());
     });
-    cameraOpen = true;
+    if (!active) return;
     closeCamera.disabled = false;
-    closeCamera.onclick = () => { void finishScan(); };
-    render(LOTO === null ? "Inquadra il codice LOTO." : "Inquadra il codice Batch.");
+    closeCamera.onclick = () => finishScan();
+    const field = LOTO === null ? "LOTO" : "Batch";
+    render("Inquadra un codice 128B o 128C per " + field + ".");
   } catch {
-    cameraPreview.hidden = true;
-    busy = false;
+    finishScan();
     render("Fotocamera non accessibile. Controlla le autorizzazioni o usa un lettore.");
   }
 });
