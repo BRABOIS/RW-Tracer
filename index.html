@@ -16,7 +16,9 @@ button,input{font:inherit;border-radius:.55rem;padding:.75rem;min-height:48px}
 button{border:0;background:#00665f;color:white;font-weight:700;cursor:pointer}
 button:disabled{opacity:.55;cursor:default}
 #scan,#reset{width:100%}#reset{margin-top:.75rem;background:#e6eeef;color:#132b35}
-#reader:not([hidden]){margin-bottom:1rem;background:#142b34;border-radius:.6rem;overflow:hidden}
+#camera-preview{position:relative;margin-bottom:1rem}
+#close-camera{position:absolute;top:.5rem;right:.5rem;z-index:10;min-width:48px;padding:.2rem .65rem;background:#b42325;color:#fff;font-size:1.55rem;line-height:1;border:2px solid #fff;box-shadow:0 2px 6px #0006}
+#reader{background:#142b34;border-radius:.6rem;overflow:hidden}
 details{margin-top:1rem}summary{cursor:pointer}form{display:flex;gap:.5rem;margin-top:.75rem}
 input{width:100%;min-width:0;border:1px solid #819ba2}
 
@@ -87,7 +89,10 @@ section + section{margin-top:.75rem}#scan,.entry-button{background:var(--accent,
 <ul id="components" aria-label="Componenti della fase"></ul>
 <dl><div><dt>LOTO</dt><dd id="loto">—</dd></div><div><dt>Batch</dt><dd id="batch">—</dd></div></dl>
 <time id="stamp" hidden></time>
-<div id="reader" hidden></div>
+<div id="camera-preview" hidden>
+<div id="reader"></div>
+<button id="close-camera" type="button" aria-label="Chiudi fotocamera" title="Chiudi fotocamera" disabled>×</button>
+</div>
 <button id="scan" type="button">Scansiona LOTO</button>
 <details id="manual"><summary>Inserisci il codice o usa un lettore</summary>
 <form id="entry"><input id="code" aria-label="Valore del codice a barre" autocomplete="off" required><button class="entry-button">Conferma</button></form>
@@ -109,7 +114,8 @@ const byId = id => document.getElementById(id);
 const scan = byId("scan");
 const reset = byId("reset");
 const status = byId("status");
-const reader = byId("reader");
+const cameraPreview = byId("camera-preview");
+const closeCamera = byId("close-camera");
 const manual = byId("manual");
 const code = byId("code");
 let LOTO = null;
@@ -365,28 +371,46 @@ scan.addEventListener("click", async () => {
   busy = true;
   manual.open = false;
   render("Apertura della fotocamera…");
-  reader.hidden = false;
-  let accepted = false;
+  cameraPreview.hidden = false;
+  closeCamera.disabled = true;
+  let closing = false;
+  let cameraOpen = false;
+
+  async function finishScan(value) {
+    if (closing) return;
+    closing = true;
+    closeCamera.disabled = true;
+    try {
+      await scanner.stop();
+    } catch {
+      closing = false;
+      closeCamera.disabled = false;
+      render("Impossibile chiudere la fotocamera. Riprova.");
+      return;
+    }
+
+    cameraOpen = false;
+    cameraPreview.hidden = true;
+    closeCamera.onclick = null;
+    busy = false;
+    if (value !== undefined) record(value);
+    else {
+      render();
+      scan.focus();
+    }
+  }
+
   try {
     scanner ??= new Html5Qrcode("reader");
-    await scanner.start({ facingMode: "environment" }, { fps: 10 }, async value => {
-      if (accepted || !value.trim()) return;
-      accepted = true;
-      try {
-        await scanner.stop();
-      } catch {
-        busy = false;
-        render("Impossibile chiudere la fotocamera. Ricarica la pagina.");
-        scan.disabled = true;
-        return;
-      }
-      reader.hidden = true;
-      busy = false;
-      record(value);
+    await scanner.start({ facingMode: "environment" }, { fps: 10 }, value => {
+      if (cameraOpen && value.trim()) void finishScan(value);
     });
-    if (!accepted) render(LOTO === null ? "Inquadra il codice LOTO." : "Inquadra il codice Batch.");
+    cameraOpen = true;
+    closeCamera.disabled = false;
+    closeCamera.onclick = () => { void finishScan(); };
+    render(LOTO === null ? "Inquadra il codice LOTO." : "Inquadra il codice Batch.");
   } catch {
-    reader.hidden = true;
+    cameraPreview.hidden = true;
     busy = false;
     render("Fotocamera non accessibile. Controlla le autorizzazioni o usa un lettore.");
   }
