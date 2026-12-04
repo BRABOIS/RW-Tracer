@@ -51,6 +51,11 @@ section + section{margin-top:.75rem}#scan,.entry-button{background:var(--accent,
 .delete,#logout{background:#edf1f3;color:#132b35}.delete{min-width:48px}
 #logout{display:block;margin:.75rem 0 0 auto}#history-empty,#history-status{margin:0}
 @media(min-width:42rem){body::before{background-size:cover;background-position:center 73%}}
+#code-choice{width:min(calc(100% - 2rem),32rem);max-height:85vh;border:1px solid #d5e0e3;border-radius:1rem;padding:1.25rem;color:inherit}
+#code-choice::backdrop{background:#132b35aa}
+#code-choice h2{margin:0 0 .65rem;font-size:1.25rem}
+#code-options{display:grid;gap:.45rem;margin:0 0 .8rem}
+#code-options button{text-align:left;overflow-wrap:anywhere;white-space:pre-wrap;background:var(--accent,#00665f)}
 </style>
 <main id="login">
 <section aria-label="Accesso">
@@ -95,6 +100,13 @@ section + section{margin-top:.75rem}#scan,.entry-button{background:var(--accent,
 </section>
 <button id="logout" type="button">Esci</button>
 </main>
+<dialog id="code-choice" aria-labelledby="choice-title" aria-describedby="choice-field">
+<h2 id="choice-title">Più codici rilevati</h2>
+<p id="choice-field"></p>
+<div id="code-options"></div>
+<form method="dialog"><button class="delete">Annulla</button></form>
+</dialog>
+<script src="https://cdn.jsdelivr.net/npm/zxing-wasm@3.1.7/dist/iife/reader/index.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 <script>
 "use strict";
@@ -339,24 +351,58 @@ scan.addEventListener("click", async () => {
   }
 });
 
+const codeChoice = byId("code-choice");
+const codeOptions = byId("code-options");
+
+function choosePhotoCode(results) {
+  const field = LOTO === null ? "LOTO" : "Batch";
+  byId("choice-field").textContent = "Seleziona il codice da usare per " + field + ".";
+  codeOptions.replaceChildren();
+  for (const [index, result] of results.entries()) {
+    const option = document.createElement("button");
+    option.type = "button";
+    option.textContent = (index + 1) + ". " + result.text + " · " + result.format;
+    option.addEventListener("click", () => {
+      codeChoice.close();
+      record(result.text);
+    });
+    codeOptions.append(option);
+  }
+  codeChoice.showModal();
+}
+
 photo.addEventListener("change", async () => {
   const file = photo.files[0];
   photo.value = "";
   if (!file || busy || Batch !== null) return;
-  if (!window.Html5Qrcode) {
-    render("Lettore non disponibile. Ricarica la pagina.");
+  if (!window.ZXingWASM?.readBarcodes) {
+    render("Lettore foto non disponibile. Ricarica la pagina.");
     return;
   }
 
   busy = true;
   render("Lettura della foto…");
+  let results;
   try {
-    const value = await getScanner().scanFile(file, false);
-    busy = false;
-    record(value);
+    results = (await window.ZXingWASM.readBarcodes(file, {
+      tryHarder: true,
+      tryRotate: true,
+      maxNumberOfSymbols: 32
+    })).filter(result => result.text?.trim());
   } catch {
     busy = false;
-    render("Codice non leggibile. Usa una foto nitida con il codice intero.");
+    render("Impossibile analizzare la foto. Usa un file JPG o PNG.");
+    return;
+  }
+
+  busy = false;
+  if (results.length === 0) {
+    render("Nessun codice leggibile. Usa una foto nitida con i codici interi.");
+  } else if (results.length === 1) {
+    record(results[0].text);
+  } else {
+    render();
+    choosePhotoCode(results);
   }
 });
 
