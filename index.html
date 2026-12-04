@@ -471,6 +471,19 @@ scan.addEventListener("click", async () => {
     if (!acceptsCode128BC(words)) throw new zxing.NotFoundException();
     return result;
   };
+  const field = nextScanField();
+  if (field === "LOTO") {
+    const code39 = new zxing.Code39Reader();
+    const decode128 = reader.decode.bind(reader);
+    reader.decode = (bitmap, hints) => {
+      try {
+        return decode128(bitmap, hints);
+      } catch (error) {
+        if (!(error instanceof zxing.NotFoundException)) throw error;
+        return code39.decode(bitmap, hints);
+      }
+    };
+  }
   const scanner = new zxing.BrowserCodeReader(reader, 220);
   let active = true;
 
@@ -498,8 +511,8 @@ scan.addEventListener("click", async () => {
     if (!active) return;
     closeCamera.disabled = false;
     closeCamera.onclick = () => finishScan();
-    const field = nextScanField();
-    render("Inquadra un codice 128B o 128C per " + field + ".");
+    const formats = field === "LOTO" ? "Code 39, 128B o 128C" : "128B o 128C";
+    render("Inquadra un codice " + formats + " per " + field + ".");
   } catch {
     finishScan();
     render("Fotocamera non accessibile. Controlla le autorizzazioni o usa un lettore.");
