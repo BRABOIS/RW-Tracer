@@ -16,9 +16,10 @@ button,input{font:inherit;border-radius:.55rem;padding:.75rem;min-height:48px}
 button{border:0;background:#00665f;color:white;font-weight:700;cursor:pointer}
 button:disabled{opacity:.55;cursor:default}
 #scan,#reset{width:100%}#reset{margin-top:.75rem;background:#e6eeef;color:#132b35}
-#camera-preview{position:relative;margin-bottom:1rem}
+#camera-preview{position:relative;width:min(100%,21rem);aspect-ratio:1;margin:0 auto 1rem;border-radius:.6rem;overflow:hidden;background:#142b34}
+#scan-target{position:absolute;inset:calc((100% - var(--target-height))/2) calc((100% - var(--target-width))/2);border:3px solid #ff3434;border-radius:.35rem;pointer-events:none;box-shadow:0 0 0 100vmax #0005}
 #close-camera{position:absolute;top:.5rem;right:.5rem;z-index:10;min-width:48px;padding:.2rem .65rem;background:#b42325;color:#fff;font-size:1.55rem;line-height:1;border:2px solid #fff;box-shadow:0 2px 6px #0006}
-#reader{display:block;width:100%;background:#142b34;border-radius:.6rem;overflow:hidden}
+#reader{display:block;width:100%;height:100%;object-fit:cover;object-position:center}
 details{margin-top:1rem}summary{cursor:pointer}form{display:flex;gap:.5rem;margin-top:.75rem}
 input{width:100%;min-width:0;border:1px solid #819ba2}
 
@@ -94,6 +95,7 @@ section + section{margin-top:.75rem}#scan,.entry-button{background:var(--accent,
 <time id="stamp" hidden></time>
 <div id="camera-preview" hidden>
 <video id="reader" muted playsinline></video>
+<div id="scan-target" aria-hidden="true"></div>
 <button id="close-camera" type="button" aria-label="Chiudi fotocamera" title="Chiudi fotocamera" disabled>×</button>
 </div>
 <button id="scan" type="button">Scansiona LOTO</button>
@@ -123,6 +125,10 @@ const scan = byId("scan");
 const reset = byId("reset");
 const status = byId("status");
 const cameraPreview = byId("camera-preview");
+const targetWidth = 0.88;
+const targetHeight = 0.27;
+cameraPreview.style.setProperty("--target-width", targetWidth * 100 + "%");
+cameraPreview.style.setProperty("--target-height", targetHeight * 100 + "%");
 const closeCamera = byId("close-camera");
 const manual = byId("manual");
 const code = byId("code");
@@ -485,6 +491,31 @@ scan.addEventListener("click", async () => {
     };
   }
   const scanner = new zxing.BrowserCodeReader(reader, 220);
+  const canvas = document.createElement("canvas");
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  scanner.decode = video => {
+    const { videoWidth, videoHeight } = video;
+    if (!videoWidth || !videoHeight || video.readyState < 2) throw new zxing.NotFoundException();
+
+    // The preview uses a centered square crop. Decode only the rectangle within it.
+    const side = Math.min(videoWidth, videoHeight);
+    const width = Math.max(1, Math.round(side * targetWidth));
+    const height = Math.max(1, Math.round(side * targetHeight));
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+    }
+    context.drawImage(video, (videoWidth - width) / 2, (videoHeight - height) / 2,
+      width, height, 0, 0, width, height);
+    const colors = context.getImageData(0, 0, width, height).data;
+    const luminance = new Uint8ClampedArray(width * height);
+    for (let pixel = 0; pixel < luminance.length; pixel++) {
+      const offset = pixel * 4;
+      luminance[pixel] = (colors[offset] + 2 * colors[offset + 1] + colors[offset + 2]) / 4;
+    }
+    const source = new zxing.RGBLuminanceSource(luminance, width, height);
+    return reader.decode(new zxing.BinaryBitmap(new zxing.HybridBinarizer(source)));
+  };
   let active = true;
 
   function finishScan(value) {
@@ -512,7 +543,7 @@ scan.addEventListener("click", async () => {
     closeCamera.disabled = false;
     closeCamera.onclick = () => finishScan();
     const formats = field === "LOTO" ? "Code 39, 128B o 128C" : "128B o 128C";
-    render("Inquadra un codice " + formats + " per " + field + ".");
+    render("Centra il codice " + field + " (" + formats + ") nel riquadro rosso, inclusi i margini bianchi.");
   } catch {
     finishScan();
     render("Fotocamera non accessibile. Controlla le autorizzazioni o usa un lettore.");
