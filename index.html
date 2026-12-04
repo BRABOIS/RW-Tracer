@@ -49,6 +49,12 @@ section + section{margin-top:.75rem}#scan,.entry-button{background:var(--accent,
 .delete,#logout{background:#edf1f3;color:#132b35}.delete{min-width:48px}
 #logout{display:block;margin:.75rem 0 0 auto}#history-empty,#history-status{margin:0}
 @media(min-width:42rem){body::before{background-size:cover;background-position:center 73%}}
+#login-history{text-align:left}
+#login-history h2{margin:0 0 .45rem;font-size:1.05rem}
+#login-history p{font-size:.875rem;margin:0 0 .5rem}
+#login-entries{list-style:none;padding:0;margin:0}
+#login-entries li{border-top:1px solid #d5e0e3;padding:.5rem 0;font-size:.875rem;overflow-wrap:anywhere}
+#login-entries time{display:block;font-weight:650}
 </style>
 <main id="login">
 <section aria-label="Accesso">
@@ -61,6 +67,12 @@ section + section{margin-top:.75rem}#scan,.entry-button{background:var(--accent,
 <p id="login-status" role="status" hidden></p>
 <button>Accedi</button>
 </form>
+</section>
+<section id="login-history" aria-labelledby="login-history-title">
+<h2 id="login-history-title">Ultimi 10 accessi</h2>
+<p>Accessi riusciti su questo browser. L’indirizzo IP non è rilevato.</p>
+<p id="login-empty">Nessun accesso registrato.</p>
+<ol id="login-entries"></ol>
 </section>
 </main>
 <main id="workspace" hidden>
@@ -181,11 +193,71 @@ function clearPair() {
   render();
 }
 
+const loginHistoryKey = "rw-tracer.login-history.v1";
+
+function readLoginHistory() {
+  try {
+    const entries = JSON.parse(localStorage.getItem(loginHistoryKey) ?? "[]");
+    return Array.isArray(entries) ? entries : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveLoginHistory(entries) {
+  try {
+    localStorage.setItem(loginHistoryKey, JSON.stringify(entries.slice(0, 10)));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function renderLoginHistory() {
+  const entries = readLoginHistory().slice(0, 10);
+  const list = byId("login-entries");
+  list.replaceChildren();
+  byId("login-empty").hidden = entries.length > 0;
+  for (const entry of entries) {
+    const item = document.createElement("li");
+    const time = document.createElement("time");
+    time.dateTime = entry.at;
+    time.textContent = dateFormat.format(new Date(entry.at));
+    item.append(time, entry.device + " · IP " + (entry.ip ?? "non disponibile"));
+    list.append(item);
+  }
+}
+
+function describeDevice() {
+  const ua = navigator.userAgent;
+  const platform = /iPad|iPhone|iPod/.exec(ua)?.[0]
+    ?? (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1 ? "iPad" : null)
+    ?? /Android|Windows|Macintosh|CrOS|Linux/.exec(ua)?.[0];
+  const browser = /Edg(?:A|iOS)?\//.test(ua) ? "Edge"
+    : /FxiOS|Firefox/.test(ua) ? "Firefox"
+    : /CriOS|Chrome/.test(ua) ? "Chrome"
+    : /Safari/.test(ua) ? "Safari" : null;
+  return [platform, browser].filter(Boolean).join(" · ") || "Dispositivo sconosciuto";
+}
+
+function logSuccessfulLogin() {
+  const entry = {
+    at: new Date().toISOString(),
+    device: describeDevice()
+  };
+  saveLoginHistory([entry, ...readLoginHistory()]);
+}
+
+window.addEventListener("storage", event => {
+  if (event.key === loginHistoryKey) renderLoginHistory();
+});
+
 function showWorkspace(signedIn) {
   byId("login").hidden = signedIn;
   byId("workspace").hidden = !signedIn;
   document.body.dataset.mode = signedIn ? mode : "";
   if (signedIn) renderHistory();
+  else renderLoginHistory();
 }
 
 byId("login-form").addEventListener("submit", event => {
@@ -196,6 +268,7 @@ byId("login-form").addEventListener("submit", event => {
   byId("password").value = "";
   if (!valid) return;
   sessionStorage.setItem(sessionKey, "1");
+  logSuccessfulLogin();
   showWorkspace(true);
 });
 
