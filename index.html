@@ -61,6 +61,8 @@ section + section{margin-top:.75rem}#scan,.entry-button{background:var(--accent,
 #pair-review{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.75rem}
 #pair-review button{flex:1}
 #correct-loto,#correct-batch{width:100%;margin-top:.45rem;background:var(--accent,#00665f);font-size:.875rem}
+#scan-laser{display:block;width:100%;height:100%;object-fit:fill;pointer-events:none}
+@media(prefers-reduced-motion:reduce){#scan-laser{display:none}}
 </style>
 <main id="login">
 <section aria-label="Accesso">
@@ -95,7 +97,7 @@ section + section{margin-top:.75rem}#scan,.entry-button{background:var(--accent,
 <time id="stamp" hidden></time>
 <div id="camera-preview" hidden>
 <video id="reader" muted playsinline></video>
-<div id="scan-target" aria-hidden="true"></div>
+<div id="scan-target" aria-hidden="true"><img id="scan-laser" src="assets/RW-Tracer_Laser_scan.gif" alt=""></div>
 <button id="close-camera" type="button" aria-label="Chiudi fotocamera" title="Chiudi fotocamera" disabled>×</button>
 </div>
 <button id="scan" type="button">Scansiona LOTO</button>
