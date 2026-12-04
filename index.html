@@ -16,6 +16,8 @@ button,input{font:inherit;border-radius:.55rem;padding:.75rem;min-height:48px}
 button{border:0;background:#00665f;color:white;font-weight:700;cursor:pointer}
 button:disabled{opacity:.55;cursor:default}
 #scan,#reset{width:100%}#reset{margin-top:.75rem;background:#e6eeef;color:#132b35}
+#photo-picker{display:block;margin:0 0 .75rem}
+#photo-picker input{padding:.35rem;margin-top:.25rem}
 #reader:not([hidden]){margin-bottom:1rem;background:#142b34;border-radius:.6rem;overflow:hidden}
 details{margin-top:1rem}summary{cursor:pointer}form{display:flex;gap:.5rem;margin-top:.75rem}
 input{width:100%;min-width:0;border:1px solid #819ba2}
@@ -76,6 +78,9 @@ section + section{margin-top:.75rem}#scan,.entry-button{background:var(--accent,
 <dl><div><dt>LOTO</dt><dd id="loto">—</dd></div><div><dt>Batch</dt><dd id="batch">—</dd></div></dl>
 <time id="stamp" hidden></time>
 <div id="reader" hidden></div>
+<label id="photo-picker">Leggi da una foto
+<input id="scan-photo" type="file" accept="image/*">
+</label>
 <button id="scan" type="button">Scansiona LOTO</button>
 <details id="manual"><summary>Inserisci il codice o usa un lettore</summary>
 <form id="entry"><input id="code" aria-label="Valore del codice a barre" autocomplete="off" required><button class="entry-button">Conferma</button></form>
@@ -103,6 +108,18 @@ const code = byId("code");
 let LOTO = null;
 let Batch = null;
 let scanner;
+const photo = byId("scan-photo");
+
+function getScanner() {
+  scanner ??= new Html5Qrcode("reader", { useBarCodeDetectorIfSupported: false });
+  return scanner;
+}
+
+const cameraConstraints = {
+  facingMode: { ideal: "environment" },
+  width: { ideal: 1920 },
+  height: { ideal: 1080 }
+};
 let busy = false;
 let mode = "HUB";
 const componentsByMode = {
@@ -250,7 +267,8 @@ function render(message) {
   status.textContent = message ?? (complete ? "Coppia registrata." :
     LOTO === null ? "Aggiungi i componenti al lotto." : "Scansiona il codice Batch.");
   scan.textContent = "Scansiona " + next;
-  scan.hidden = manual.hidden = complete;
+  scan.hidden = manual.hidden = byId("photo-picker").hidden = complete;
+  photo.disabled = busy;
   scan.disabled = reset.disabled = busy;
   reset.hidden = LOTO === null;
   byId("logout").disabled = busy;
@@ -295,8 +313,7 @@ scan.addEventListener("click", async () => {
   reader.hidden = false;
   let accepted = false;
   try {
-    scanner ??= new Html5Qrcode("reader");
-    await scanner.start({ facingMode: "environment" }, { fps: 10 }, async value => {
+    await getScanner().start(cameraConstraints, { fps: 10, videoConstraints: cameraConstraints }, async value => {
       if (accepted || !value.trim()) return;
       accepted = true;
       try {
@@ -311,11 +328,35 @@ scan.addEventListener("click", async () => {
       busy = false;
       record(value);
     });
-    if (!accepted) render(LOTO === null ? "Inquadra il codice LOTO." : "Inquadra il codice Batch.");
+    if (!accepted) {
+      const field = LOTO === null ? "LOTO" : "Batch";
+      render("Inquadra tutto il codice " + field + ", inclusi i margini bianchi.");
+    }
   } catch {
     reader.hidden = true;
     busy = false;
     render("Fotocamera non accessibile. Controlla le autorizzazioni o usa un lettore.");
+  }
+});
+
+photo.addEventListener("change", async () => {
+  const file = photo.files[0];
+  photo.value = "";
+  if (!file || busy || Batch !== null) return;
+  if (!window.Html5Qrcode) {
+    render("Lettore non disponibile. Ricarica la pagina.");
+    return;
+  }
+
+  busy = true;
+  render("Lettura della foto…");
+  try {
+    const value = await getScanner().scanFile(file, false);
+    busy = false;
+    record(value);
+  } catch {
+    busy = false;
+    render("Codice non leggibile. Usa una foto nitida con il codice intero.");
   }
 });
 
